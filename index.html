@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Crash Lab — rapport annuel des spikes</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&family=Instrument+Serif&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#edeee9;--surf:#f6f7f3;--ink:#1b2320;--mute:#5d6862;--line:#c9ccc3;--spike:#c8321f;--calm:#2f5d50;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--bg:#141a18;--surf:#1b2321;--ink:#e6e9e3;--mute:#98a39c;--line:#2e3935;--spike:#ef6a55;--calm:#6fb5a1;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 "Instrument Sans",system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:980px;margin:0 auto;padding:28px 18px 60px}
+h1{font:400 clamp(34px,6vw,52px)/1.05 "Instrument Serif",Georgia,serif;margin:0 0 6px}
+h2{font:400 26px/1.2 "Instrument Serif",Georgia,serif;margin:38px 0 10px}
+.sub{color:var(--mute);margin:0 0 22px;max-width:62ch}
+.bar{display:flex;flex-wrap:wrap;gap:10px;align-items:end;padding:14px;background:var(--surf);border:1px solid var(--line);border-radius:6px}
+label{display:flex;flex-direction:column;font-size:13px;color:var(--mute);gap:3px}
+select,button{font:inherit;padding:7px 10px;border:1px solid var(--line);border-radius:4px;background:var(--bg);color:var(--ink)}
+button{cursor:pointer}
+button.go{background:var(--ink);color:var(--bg);border-color:var(--ink);font-weight:600}
+button:focus-visible,select:focus-visible{outline:2px solid var(--spike);outline-offset:2px}
+#st{margin:12px 0 0;color:var(--mute);min-height:1.5em}
+#st.err{color:var(--spike)}
+#out{display:none}
+pre{white-space:pre-wrap;background:var(--surf);border:1px solid var(--line);border-radius:6px;padding:14px;font:inherit;max-width:80ch}
+.acts{display:flex;gap:8px;margin:8px 0}
+table{border-collapse:collapse;width:100%;background:var(--surf);border:1px solid var(--line)}
+th,td{padding:8px 10px;text-align:right;border-bottom:1px solid var(--line)}
+th:first-child,td:first-child{text-align:left}
+th{font-weight:600;font-size:13px;color:var(--mute)}
+.sig{color:var(--spike);font-weight:600}
+.wrap{overflow-x:auto}
+svg{display:block;width:100%;height:auto;background:var(--surf);border:1px solid var(--line);border-radius:6px}
+svg text{fill:var(--mute);font-size:11px;font-family:inherit}
+.heat{display:grid;grid-template-columns:34px repeat(24,minmax(14px,1fr));gap:2px;min-width:560px}
+.heat div{height:22px;border-radius:2px;font-size:11px;color:var(--mute);line-height:22px}
+.heat .c{background:var(--line)}
+.note{color:var(--mute);font-size:13px;max-width:70ch;margin-top:30px;padding-top:12px;border-top:1px solid var(--line)}
+</style>
+</head>
+<body>
+<main>
+<h1>Crash Lab</h1>
+<p class="sub">Historique Deriv des indices Crash, détection des spikes et profil des bougies qui les précèdent, comparé à du hasard.</p>
+
+<div class="bar">
+<label>Indice<select id="sym"><option value="CRASH1000">Crash 1000</option><option value="CRASH300N">Crash 300</option></select></label>
+<label>Période<select id="per"><option value="365">1 an</option><option value="182">6 mois</option><option value="91">3 mois</option></select></label>
+<label>Unité de temps<select id="tf"><option value="60">M1</option><option value="300">M5</option><option value="900">M15</option></select></label>
+<label>Fenêtre avant spike<select id="win"><option value="10">10 bougies</option><option value="20" selected>20 bougies</option><option value="30">30 bougies</option></select></label>
+<label>Seuil de spike<select id="k"><option value="8">8× bougie médiane</option><option value="12" selected>12× bougie médiane</option><option value="20">20× bougie médiane</option></select></label>
+<button class="go" id="run">Lancer l’analyse</button>
+<button id="clr" title="Vide les bougies enregistrées dans ce navigateur">Vider le cache</button>
+</div>
+<p id="st" role="status">Choisis un indice puis lance l’analyse. Le premier téléchargement d’un an en M1 prend quelques minutes ; ensuite seules les nouvelles bougies sont récupérées.</p>
+
+<div id="out">
+<h2>Synthèse</h2>
+<pre id="rep"></pre>
+<div class="acts"><button id="cp">Copier le rapport</button><button id="dl">Télécharger (.txt)</button></div>
+
+<h2>Avant un gros spike, comparé au hasard</h2>
+<div class="wrap"><table id="tbl"></table></div>
+<h2>Trajectoire moyenne du prix avant le spike</h2>
+<svg id="path" viewBox="0 0 640 240" role="img" aria-label="Trajectoire moyenne avant spike"></svg>
+
+<h2>Horaires des gros spikes (UTC)</h2>
+<svg id="hrs" viewBox="0 0 640 200" role="img" aria-label="Gros spikes par heure UTC"></svg>
+<h2>Carte jour × heure</h2>
+<div class="wrap"><div class="heat" id="heat"></div></div>
+</div>
+
+<p class="note">Deriv décrit ses indices synthétiques comme générés aléatoirement. Cet outil mesure des fréquences passées et les compare à un échantillon de moments pris au hasard : un écart marqué « significatif » est un indice, jamais une garantie, et sur beaucoup de mesures quelques écarts apparaissent par pur hasard. Ceci n’est pas un conseil financier.</p>
+</main>
+
+<script>
+const $=s=>document.querySelector(s);
+const WS='wss://ws.derivws.com/websockets/v3?app_id=1089'; // app_id de test : crée le tien sur api.deriv.com
+let ws,rid=0,pend={};
+const open=()=>new Promise((res,rej)=>{
+  if(ws&&ws.readyState===1)return res();
+  ws=new WebSocket(WS);ws.onopen=res;ws.onerror=()=>rej(new Error('Connexion à Deriv impossible.'));
+  ws.onclose=()=>{ws=null;for(const k in pend){pend[k].rej(new Error('Connexion Deriv interrompue.'));delete pend[k]}};
+  ws.onmessage=e=>{const d=JSON.parse(e.data),p=pend[d.req_id];if(p){delete pend[d.req_id];d.error?p.rej(new Error(d.error.message)):p.res(d)}};
+});
+async function send(o){await open();const id=++rid;return new Promise((res,rej)=>{pend[id]={res,rej};ws.send(JSON.stringify({...o,req_id:id}));setTimeout(()=>{if(pend[id]){delete pend[id];rej(new Error('Délai dépassé.'))}},25000)})}
+
+async function fetchBack(sym,g,from,to,prog){
+  const chunks=[];let end=to,total=0;
+  while(end>from){
+    const r=await send({ticks_history:sym,style:'candles',granularity:g,end:end,count:5000});
+    const c=(r.candles||[]).filter(x=>x.epoch>=from);
+    const raw=r.candles||[];
+    if(!raw.length)break;
+    const a=new Float64Array(c.length*5);
+    c.forEach((x,i)=>{a.set([x.epoch,x.open,x.high,x.low,x.close],i*5)});
+    chunks.unshift(a);total+=c.length;prog(total);
+    if(raw[0].epoch<=from||raw[0].epoch>=end)break;
+    end=raw[0].epoch-1;
+    await new Promise(r=>setTimeout(r,120));
+  }
+  return cat(chunks);
+}
+const cat=ch=>{const o=new Float64Array(ch.reduce((s,a)=>s+a.length,0));let p=0;ch.forEach(a=>{o.set(a,p);p+=a.length});return o};
+
+const idb=()=>new Promise((res,rej)=>{const r=indexedDB.open('crashlab',1);r.onupgradeneeded=()=>r.result.createObjectStore('c');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
+const idbGet=async k=>{try{const d=await idb();return await new Promise(r=>{const q=d.transaction('c').objectStore('c').get(k);q.onsuccess=()=>r(q.result);q.onerror=()=>r(null)})}catch{return null}};
+const idbSet=async(k,v)=>{try{const d=await idb();await new Promise(r=>{const t=d.transaction('c','readwrite');t.objectStore('c').put(v,k);t.oncomplete=r;t.onerror=r})}catch{}};
+const idbClear=async()=>{try{const d=await idb();await new Promise(r=>{const t=d.transaction('c','readwrite');t.objectStore('c').clear();t.oncomplete=r;t.onerror=r})}catch{}};
+
+async function load(sym,g,days,prog){
+  const now=Math.floor(Date.now()/1000),start=now-days*86400,key=sym+'|'+g;
+  const cached=await idbGet(key),parts=[];
+  if(cached&&cached.length>=10){
+    const n=cached.length/5,first=cached[0],lastT=cached[(n-1)*5];
+    if(first>start+g*5)parts.push(await fetchBack(sym,g,start,first-1,prog));
+    parts.push(cached.subarray(0,(n-1)*5)); // la dernière bougie en cache peut être incomplète
+    parts.push(await fetchBack(sym,g,lastT,now,prog));
+  }else parts.push(await fetchBack(sym,g,start,now,prog));
+  const all=cat(parts);
+  await idbSet(key,all);
+  let i=0;const n=all.length/5;while(i<n&&all[i*5]<start)i++;
+  return all.subarray(i*5);
+}
+
+const med=a=>{const s=Float64Array.from(a).sort();return s[s.length>>1]};
+const mean=a=>a.reduce((s,x)=>s+x,0)/(a.length||1);
+const sd=a=>{const m=mean(a);return Math.sqrt(mean(a.map(x=>(x-m)**2)))};
+const day=e=>new Date(e*1000).toISOString().slice(0,10);
+
+function analyze(a,N,k){
+  const n=a.length/5,T=i=>a[i*5],O=i=>a[i*5+1],H=i=>a[i*5+2],L=i=>a[i*5+3],C=i=>a[i*5+4];
+  const rg=new Float64Array(n);for(let i=0;i<n;i++)rg[i]=H(i)-L(i);
+  const mR=med(rg)||1e-9;
+  const flag=new Uint8Array(n),pre=new Int32Array(n+1);
+  const spikes=[];
+  for(let i=0;i<n;i++){
+    const d=O(i)-L(i);
+    if(C(i)<O(i)&&d>=k*mR){flag[i]=1;const p=spikes[spikes.length-1];
+      if(p&&i-p.i<=3)p.d=Math.max(p.d,d);else spikes.push({i,d})}
+    pre[i+1]=pre[i]+flag[i];
+  }
+  const ds=spikes.map(s=>s.d).sort((x,y)=>x-y),thr=ds.length?ds[Math.floor(ds.length*.75)]:0;
+  const big=spikes.filter(s=>s.d>=thr&&s.i>=N+201);
+  const feat=i=>{
+    const e=i-1,s=i-N;let g=0;for(let j=e;j>=s&&C(j)>O(j);j--)g++;
+    let r3=0,rA=0;for(let j=s;j<=e;j++){rA+=rg[j];if(j>e-3)r3+=rg[j]}
+    r3/=3;rA/=N;let pm=-Infinity;for(let j=i-200;j<s;j++)if(H(j)>pm)pm=H(j);
+    let wm=-Infinity;for(let j=s;j<=e;j++)if(H(j)>wm)wm=H(j);
+    const path=[];for(let j=s;j<=e;j++)path.push((C(j)-C(s-1))/mR);
+    return{rise:(C(e)-O(s))/mR,g,g3:g>=3?1:0,slow:rA?r3/rA:1,brk:wm>=pm?1:0,path};
+  };
+  const F=big.map(s=>feat(s.i)),B=[];
+  for(let t=0;t<6000&&n>N+300;t++){
+    const i=N+201+Math.floor(Math.random()*(n-N-202));
+    if(pre[i+1]-pre[Math.max(0,i-N-3)]===0)B.push(feat(i));
+  }
+  const M=[['rise','Hausse nette sur la fenêtre (× bougie médiane)',0],['g','Bougies vertes consécutives juste avant',0],['g3','Part avec 3 vertes d’affilée ou plus',1],['slow','Rythme des 3 dernières bougies (moins de 1 = ralentit)',0],['brk','Part qui teste un plus haut des 200 bougies',1]];
+  const rows=M.map(([key,label,pc])=>{
+    const x=F.map(f=>f[key]),y=B.map(f=>f[key]),m1=mean(x),m0=mean(y),s0=sd(y)||1e-9;
+    return{label,pc,m1,m0,z:(m1-m0)/(s0/Math.sqrt(x.length||1))};
+  });
+  const avg=(S)=>Array.from({length:N},(_,j)=>mean(S.map(f=>f.path[j])));
+  const hour=new Array(24).fill(0),heat=Array.from({length:7},()=>new Array(24).fill(0));
+  big.forEach(s=>{const d=new Date(T(s.i)*1000);hour[d.getUTCHours()]++;heat[(d.getUTCDay()+6)%7][d.getUTCHours()]++});
+  const gaps=[];for(let q=1;q<spikes.length;q++)gaps.push(spikes[q].i-spikes[q-1].i);
+  return{n,from:T(0),to:T(n-1),mR,spikes:spikes.length,big:big.length,thr,gap:gaps.length?med(gaps):0,rows,pF:avg(F),pB:avg(B),hour,heat,nB:B.length};
+}
+
+const JOURS=['Lun','Mar','Mer','Jeu','Ven','Sam','Dim'];
+const fmt=(r,v)=>r.pc?Math.round(v*100)+' %':v.toFixed(2);
+function render(R,o){
+  const sig=R.rows.filter(r=>Math.abs(r.z)>=2.5);
+  const topH=R.hour.map((c,h)=>[h,c]).sort((a,b)=>b[1]-a[1]).slice(0,3);
+  const exp=R.big/24;
+  let t=`RAPPORT ${o.name} — ${o.per}, ${o.tf}\nDonnées : ${R.n.toLocaleString('fr')} bougies du ${day(R.from)} au ${day(R.to)}.\n`;
+  t+=`Spikes détectés : ${R.spikes}, dont ${R.big} gros (chute d’au moins ${R.thr.toFixed(2)} points). Intervalle médian entre spikes : ${R.gap} bougies.\n\n`;
+  if(R.big<30)t+=`Attention : seulement ${R.big} gros spikes exploitables, les conclusions sont fragiles. Baisse le seuil ou allonge la période.\n\n`;
+  t+=`Phase de préparation (${o.N} bougies avant un gros spike, comparée à ${R.nB} moments pris au hasard) :\n`;
+  R.rows.forEach(r=>{t+=`- ${r.label} : ${fmt(r,r.m1)} contre ${fmt(r,r.m0)} au hasard${Math.abs(r.z)>=2.5?' (écart significatif)':' (dans le bruit)'}.\n`});
+  t+=sig.length?`\nÉcarts marquants : ${sig.length} mesure(s) sur ${R.rows.length}. À confirmer sur une autre période avant d’en tirer quoi que ce soit.\n`:`\nAucune mesure ne se distingue clairement du hasard : sur cette période, les bougies précédentes n’annoncent pas le spike.\n`;
+  t+=`\nHeures UTC les plus chargées en gros spikes : ${topH.map(([h,c])=>`${h}h (${c}, attendu ≈ ${exp.toFixed(1)})`).join(', ')}.\n`;
+  t+=`\nRappel : probabilités historiques, jamais une garantie.`;
+  $('#rep').textContent=t;
+  $('#tbl').innerHTML='<tr><th>Mesure</th><th>Avant gros spike</th><th>Hasard</th><th>Verdict</th></tr>'+R.rows.map(r=>`<tr><td>${r.label}</td><td>${fmt(r,r.m1)}</td><td>${fmt(r,r.m0)}</td><td class="${Math.abs(r.z)>=2.5?'sig':''}">${Math.abs(r.z)>=2.5?'significatif':'bruit'}</td></tr>`).join('');
+  // trajectoire
+  const all=[...R.pF,...R.pB],lo=Math.min(...all),hi=Math.max(...all),N=R.pF.length;
+  const X=j=>50+j*(570/Math.max(1,N-1)),Y=v=>200-(v-lo)/((hi-lo)||1)*170;
+  const pl=(p,c)=>`<polyline fill="none" stroke="${c}" stroke-width="2.2" points="${p.map((v,j)=>X(j)+','+Y(v)).join(' ')}"/>`;
+  $('#path').innerHTML=`<line x1="50" x2="620" y1="${Y(0)}" y2="${Y(0)}" stroke="var(--line)"/>`+pl(R.pB,'var(--mute)')+pl(R.pF,'var(--spike)')+
+   `<text x="50" y="18">Rouge : avant gros spike · Gris : hasard · unité : bougie médiane</text><text x="50" y="225">−${N} bougies</text><text x="590" y="225">spike</text>`;
+  // heures
+  const mx=Math.max(...R.hour,exp,1);
+  $('#hrs').innerHTML=R.hour.map((c,h)=>{const bh=c/mx*150;return`<rect x="${34+h*25}" y="${170-bh}" width="19" height="${bh}" fill="var(--spike)"><title>${h}h UTC : ${c}</title></rect><text x="${37+h*25}" y="188">${h}</text>`}).join('')+
+   `<line x1="30" x2="636" y1="${170-exp/mx*150}" y2="${170-exp/mx*150}" stroke="var(--calm)" stroke-dasharray="4 3" stroke-width="1.5"/><text x="34" y="14">Pointillé : répartition uniforme attendue (${exp.toFixed(1)} par heure)</text>`;
+  // heatmap
+  const hm=Math.max(...R.heat.flat(),1);
+  let h='<div></div>'+Array.from({length:24},(_,i)=>`<div style="text-align:center">${i}</div>`).join('');
+  R.heat.forEach((row,d)=>{h+=`<div>${JOURS[d]}</div>`+row.map((c,hr)=>`<div class="${c?'':'c'}" style="${c?`background:var(--spike);opacity:${(.2+.8*c/hm).toFixed(2)}`:''}" title="${JOURS[d]} ${hr}h UTC : ${c}"></div>`).join('')});
+  $('#heat').innerHTML=h;
+  $('#out').style.display='block';
+}
+
+const st=(m,e)=>{const s=$('#st');s.textContent=m;s.className=e?'err':''};
+$('#run').onclick=async()=>{
+  const b=$('#run');b.disabled=true;
+  const o={name:$('#sym').selectedOptions[0].text,per:$('#per').selectedOptions[0].text,tf:$('#tf').selectedOptions[0].text,N:+$('#win').value};
+  try{
+    st('Connexion à Deriv…');
+    const a=await load($('#sym').value,+$('#tf').value,+$('#per').value,n=>st(`Téléchargement… ${n.toLocaleString('fr')} bougies récupérées`));
+    if(a.length<5*1000)throw new Error('Pas assez de bougies reçues pour analyser.');
+    st('Analyse en cours…');await new Promise(r=>setTimeout(r,30));
+    render(analyze(a,o.N,+$('#k').value),o);
+    st(`Terminé : ${(a.length/5).toLocaleString('fr')} bougies analysées.`);
+  }catch(e){st(e.message,true)}
+  b.disabled=false;
+};
+$('#clr').onclick=async()=>{await idbClear();st('Cache vidé.')};
+$('#cp').onclick=async()=>{try{await navigator.clipboard.writeText($('#rep').textContent);st('Rapport copié.')}catch{st('Copie impossible : sélectionne le texte à la main.',true)}};
+$('#dl').onclick=()=>{const u=URL.createObjectURL(new Blob([$('#rep').textContent],{type:'text/plain'})),l=document.createElement('a');l.href=u;l.download='rapport-crash.txt';l.click();URL.revokeObjectURL(u)};
+</script>
+</body>
+</html>
